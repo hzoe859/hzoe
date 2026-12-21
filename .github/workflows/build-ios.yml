@@ -11,12 +11,29 @@ on:
         required: false
         default: ''
 
+# 同一分支只保留最新一次构建，避免旧任务堆积占住队列
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    # macOS runner 自带 Xcode —— Windows 上编译 iOS 包的唯一可行路径
-    # 注意：macos-14 标签实测无法接单，必须用 macos-latest
-    runs-on: macos-latest
-    timeout-minutes: 25
+    # macOS runner 自带 Xcode —— Windows 上编译 iOS 包的唯一可行路径。
+    #
+    # 关键背景（实测）：
+    #   1) macos-14 已退役，标签无效 → 会被立刻取消
+    #   2) macOS runner 在免费账户下供给紧张，单个标签排队常在 15 分钟超时
+    #   3) 所以这里用矩阵同时排多个可用标签，谁先拿到 runner 谁就产出 IPA
+    #
+    # 可用标签（2026-02 起）：
+    #   macos-latest → macOS 15 (arm64)，macos-26 → macOS 26 (arm64)
+    #   macos-15 → macOS 15，macos-26-intel → Intel 版
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
 
     steps:
       - name: 检出代码
@@ -65,7 +82,7 @@ jobs:
       - name: 上传 IPA（Artifact）
         uses: actions/upload-artifact@v4
         with:
-          name: jiuri-ios-ipa
+          name: jiuri-ios-ipa-${{ matrix.os }}
           path: artifacts/*.ipa
           if-no-files-found: error
           retention-days: 90
@@ -78,6 +95,7 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add "dist/九日App-v${VER}-unsigned.ipa"
-          git commit -m "chore: 回传 iOS 未签名 IPA v${VER}"
-          git push origin HEAD:dist-ipa
-          echo "已回传到分支 dist-ipa"
+          git commit -m "chore: 回传 iOS 未签名 IPA v${VER} (${{ matrix.os }})"
+          # 每个标签推到独立分支，避免矩阵任务之间互相覆盖
+          git push origin HEAD:dist-ipa-${{ matrix.os }}
+          echo "已回传到分支 dist-ipa-${{ matrix.os }}"
