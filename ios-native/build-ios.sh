@@ -99,9 +99,15 @@ file "$BUILD_DIR/$APP_NAME" | sed 's/^/    /'
 
 # --------------------------------------------------------------------------
 # 2. 启动画面 storyboard（ibtool 编译；失败则退回 UILaunchScreen 空字典）
+#
+#    注意：ibtool --compile <dir> 会清空 <dir>！
+#    所以必须用独立子目录，绝不能让它输出到 $BUILD_DIR，
+#    否则会把上一步刚编译好的二进制和 .app bundle 一起删掉。
 # --------------------------------------------------------------------------
 LAUNCH_OK=0
-cat > "$BUILD_DIR/LaunchScreen.storyboard" <<'SB'
+LAUNCH_DIR="$BUILD_DIR/launch"
+mkdir -p "$LAUNCH_DIR"
+cat > "$LAUNCH_DIR/LaunchScreen.storyboard" <<'SB'
 <?xml version="1.0" encoding="UTF-8"?>
 <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="22154" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
     <dependencies>
@@ -131,7 +137,7 @@ SB
 if xcrun ibtool --errors --warnings --notices \
      --minimum-deployment-target "$DEPLOY_TARGET" \
      --target-device iphone --target-device ipad \
-     --compile "$BUILD_DIR" "$BUILD_DIR/LaunchScreen.storyboard" 2> "$BUILD_DIR/ibtool.log"; then
+     --compile "$LAUNCH_DIR" "$LAUNCH_DIR/LaunchScreen.storyboard" 2> "$BUILD_DIR/ibtool.log"; then
   LAUNCH_OK=1
   log "启动画面编译成功"
 else
@@ -149,8 +155,8 @@ mkdir -p "$APP_BUNDLE"
 cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/$APP_NAME"
 
 # 启动画面：优先 storyboard
-if [ "$LAUNCH_OK" = "1" ] && [ -d "$BUILD_DIR/LaunchScreen.storyboardc" ]; then
-  cp -R "$BUILD_DIR/LaunchScreen.storyboardc" "$APP_BUNDLE/LaunchScreen.storyboardc"
+if [ "$LAUNCH_OK" = "1" ] && [ -d "$LAUNCH_DIR/LaunchScreen.storyboardc" ]; then
+  cp -R "$LAUNCH_DIR/LaunchScreen.storyboardc" "$APP_BUNDLE/LaunchScreen.storyboardc"
 fi
 
 # Info.plist：写入真实版本号 / bundle id / 启动方式
@@ -201,11 +207,13 @@ JSON
 JSON
 
   mkdir -p "$BUILD_DIR/actool-out"
+  # --output-partial-info-plist 是必需的，否则 actool 报 warning 并拒绝编译图标
   if xcrun actool --compile "$BUILD_DIR/actool-out" \
        --platform iphoneos \
        --minimum-deployment-target "$DEPLOY_TARGET" \
        --target-device iphone \
        --app-icon AppIcon \
+       --output-partial-info-plist "$BUILD_DIR/actool-out/partial.plist" \
        --output-format human-readable-text \
        "$XCA" 2> "$BUILD_DIR/actool.log"; then
     if [ -f "$BUILD_DIR/actool-out/Assets.car" ]; then
@@ -246,10 +254,13 @@ mkdir -p "$(dirname "$IPA_OUT")"
 STAGE="$BUILD_DIR/stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/Payload"
-cp -R "$APP_BUNDLE" "$STAGE/Payload/$APP_NAME"
+# 必须用 ditto 复制 .app bundle —— 它会保留 bundle 结构与符号链接；
+# 用 cp -R 会把 .app 当普通目录展开，导致 Payload/Jiuri/ 缺少 ".app" 后缀、
+# 主二进制也可能丢失，IPA 结构就废了。
+ditto "$APP_BUNDLE" "$STAGE/Payload/$APP_NAME.app"
 # 移除可能存在的旧签名，便于后续重新签名
-rm -rf "$STAGE/Payload/$APP_NAME/_CodeSignature" 2>/dev/null || true
-rm -f  "$STAGE/Payload/$APP_NAME/embedded.mobileprovision" 2>/dev/null || true
+rm -rf "$STAGE/Payload/$APP_NAME.app/_CodeSignature" 2>/dev/null || true
+rm -f  "$STAGE/Payload/$APP_NAME.app/embedded.mobileprovision" 2>/dev/null || true
 
 cd "$STAGE"
 rm -f "$IPA_OUT"
@@ -260,3 +271,25 @@ log "=== IPA 生成完成 ==="
 ls -la "$IPA_OUT"
 echo "    结构："
 unzip -l "$IPA_OUT" | head -20 | sed 's/^/        /'
+
+# --------------------------------------------------------------------------
+# 7. 硬性断言：IPA 必须包含可执行文件，否则这个包是废的
+#    （之前踩过坑：ibtool 清空输出目录把二进制删了，IPA 里只剩图标和 plist，
+#      装上去是个空壳。宁可构建失败，也不能产出装不上的包。）
+# --------------------------------------------------------------------------
+unzip -l "$IPA_OUT" | grep -q "Payload/Jiuri.app/Jiuri" \
+  || fail "IPA 里没有主可执行文件 Payload/Jiuri.app/Jiuri —— 包是废的"
+unzip -l "$IPA_OUT" | grep -q "Payload/Jiuri.app/Info.plist" \
+  || fail "IPA 里没有 Info.plist"
+
+# 校验二进制确实是 arm64 设备程序
+unzip -p "$IPA_OUT" "Payload/Jiuri.app/Jiuri" > "$BUILD_DIR/_bin_check" 2>/dev/null || true
+BIN_TYPE="$(file "$BUILD_DIR/_bin_check" 2>/dev/null || echo '未知')"
+echo "    主二进制类型：$BIN_TYPE"
+case "$BIN_TYPE" in
+  *arm64*) echo "    ✓ 架构正确（arm64 设备程序）" ;;
+  *) fail "主二进制架构异常：$BIN_TYPE" ;;
+esac
+rm -f "$BUILD_DIR/_bin_check"
+
+log "IPA 自检全部通过 ✓"
