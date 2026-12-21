@@ -41,6 +41,13 @@ class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var failView: UIView!
     private var failLabel: UILabel!
 
+    // 基础 UA：与 Safari on iPhone 保持一致的格式。
+    // 直接写死而不去读 WKWebView.defaultUserAgent，
+    // 因为后者是 iOS 16 才有的 API，部署目标 15.0 时不可用。
+    private static let baseUserAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+        + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
@@ -58,7 +65,10 @@ class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
         webView.scrollView.contentInsetAdjustmentBehavior = .always
         webView.backgroundColor = view.backgroundColor
         webView.isOpaque = false
-        webView.customUserAgent = WKWebView.defaultUserAgent + " JiuriApp/1.1.0"
+        // 追加自定义 UA 后缀（便于服务端/前端识别这是原生壳）。
+        // 不用 WKWebView.defaultUserAgent —— 那是 iOS 16 才有的 API，
+        // 部署目标 15.0 时编译器会报 "has no member"。
+        webView.customUserAgent = Self.baseUserAgent + " JiuriApp/1.1.0"
 
         progressView = UIProgressView(progressViewStyle: .bar)
         progressView.translatesAutoresizingMaskIntoConstraints = false
