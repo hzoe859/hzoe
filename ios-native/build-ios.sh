@@ -163,63 +163,41 @@ else
 fi
 
 # --------------------------------------------------------------------------
-# 3. 组装 .app bundle
-# --------------------------------------------------------------------------
-APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
-rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE"
-
-cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/$APP_NAME"
-
-# 启动画面：优先 storyboard（用 ditto 保留 bundle 结构）
-if [ "$LAUNCH_OK" = "1" ] && [ -d "$LAUNCH_DIR/LaunchScreen.storyboardc" ]; then
-  ditto "$LAUNCH_DIR/LaunchScreen.storyboardc" "$APP_BUNDLE/LaunchScreen.storyboardc"
-  [ -d "$APP_BUNDLE/LaunchScreen.storyboardc" ] || fail "storyboardc 拷不进 bundle"
-  log "启动画面已打进 bundle"
-else
-  LAUNCH_OK=0
-  log "无启动画面 storyboard，将退回 UILaunchScreen 空字典（iOS 14+ 原生支持，不影响启动）"
-fi
-
-# 隐私清单（iOS 17+ 规范；侧载不强制，但装上更干净，也避免某些安装器告警）
-if [ -f "$SRC_DIR/PrivacyInfo.xcprivacy" ]; then
-  cp "$SRC_DIR/PrivacyInfo.xcprivacy" "$APP_BUNDLE/PrivacyInfo.xcprivacy"
-  log "隐私清单已打包"
-fi
-
-# Info.plist：写入真实版本号 / bundle id / 启动方式
-python3 - "$SRC_DIR/Info.plist" "$APP_BUNDLE/Info.plist" "$VERSION" "$BUNDLE_ID" "$APP_NAME" "$LAUNCH_OK" "$SDK_VER" <<'PY'
-import plistlib, sys
-src, dst, version, bundle_id, exe, launch_ok, sdk_ver = sys.argv[1:8]
-with open(src, 'rb') as f:
-    plist = plistlib.load(f)
-plist['CFBundleShortVersionString'] = version
-plist['CFBundleVersion'] = version.replace('.', '')
-plist['CFBundleIdentifier'] = bundle_id
-plist['CFBundleExecutable'] = exe
-# 写入真实 SDK 标识（原来写死 iphoneos17.0，在 Xcode 26 上是错的）
-if sdk_ver:
-    plist['DTSDKName'] = 'iphoneos' + sdk_ver
-if launch_ok == '1':
-    plist['UILaunchStoryboardName'] = 'LaunchScreen'
-else:
-    plist.pop('UILaunchStoryboardName', None)
-    plist['UILaunchScreen'] = {}
-with open(dst, 'wb') as f:
-    plistlib.dump(plist, f)
-print('[build-ios] Info.plist 已生成：版本', version, '| bundle', bundle_id, '| SDK', sdk_ver)
-PY
-
-# --------------------------------------------------------------------------
-# 4. 图标
-#    优先用 actool 编译标准图标（Assets.car + CFBundleIconName）
-#    失败则退回松散 PNG（CFBundleIconFiles）
+# 3. 图标 + 启动屏底色（actool 编译整个 xcassets）
+#
+#    必须排在组装 bundle / 生成 Info.plist 之前：
+#    Info.plist 里要写 UILaunchScreen.UIColorName，
+#    只有先知道颜色集真的编进了 Assets.car 才能写这个键。
+#
+#    actool 失败时退回松散 PNG 图标（CFBundleIconFiles），启动屏退回空字典。
 # --------------------------------------------------------------------------
 ICON_OK=0
+LAUNCH_COLOR_OK=0
 if [ -f "$ICON_SRC" ]; then
   XCA="$BUILD_DIR/AppIcon.xcassets"
-  mkdir -p "$XCA/AppIcon.appiconset"
+  mkdir -p "$XCA/AppIcon.appiconset" "$XCA/LaunchBackground.colorset"
   cp "$ICON_SRC" "$XCA/AppIcon.appiconset/icon-1024.png"
+  # 启动屏底色（iOS 14+ 的 UILaunchScreen / UIColorName 方案）
+  # 走 actool 这条已经验证可靠的链，不依赖行为不稳定的 ibtool
+  cat > "$XCA/LaunchBackground.colorset/Contents.json" <<'JSON'
+{
+  "colors" : [
+    {
+      "color" : {
+        "color-space" : "srgb",
+        "components" : {
+          "alpha" : "1.000",
+          "blue" : "0.973",
+          "green" : "0.961",
+          "red" : "1.000"
+        }
+      },
+      "idiom" : "universal"
+    }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+JSON
   cat > "$XCA/AppIcon.appiconset/Contents.json" <<'JSON'
 {
   "images" : [
@@ -248,22 +226,82 @@ JSON
        --output-format human-readable-text \
        "$XCA" 2> "$BUILD_DIR/actool.log"; then
     if [ -f "$BUILD_DIR/actool-out/Assets.car" ]; then
-      cp "$BUILD_DIR/actool-out/Assets.car" "$APP_BUNDLE/Assets.car"
-      ICON_OK=1
-      log "标准图标编译成功（Assets.car）"
+      # actool 是整包编译 xcassets 的，退出码 0 即表示里面的颜色集也编进了 Assets.car
+      LAUNCH_COLOR_OK=1
+      log "图标与启动屏底色编译成功（Assets.car）"
     fi
   fi
-  if [ "$ICON_OK" != "1" ]; then
+  if [ "$LAUNCH_COLOR_OK" != "1" ]; then
     log "actool 失败（详见 actool.log），退回松散 PNG 图标"
     tail -10 "$BUILD_DIR/actool.log" >&2
   fi
-
-  # 松散 PNG 兜底（两套都放，兼容不同安装器）
-  sips -s format png -Z 120 "$ICON_SRC" --out "$APP_BUNDLE/AppIcon60x60@2x.png" >/dev/null 2>&1
-  sips -s format png -Z 180 "$ICON_SRC" --out "$APP_BUNDLE/AppIcon60x60@3x.png" >/dev/null 2>&1
 else
   log "警告：找不到图标源文件 $ICON_SRC"
 fi
+
+# --------------------------------------------------------------------------
+# 4. 组装 .app bundle
+# --------------------------------------------------------------------------
+APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE"
+
+cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/$APP_NAME"
+
+# 编译好的资源（图标 + 启动屏底色）
+if [ -f "$BUILD_DIR/actool-out/Assets.car" ]; then
+  cp "$BUILD_DIR/actool-out/Assets.car" "$APP_BUNDLE/Assets.car"
+  ICON_OK=1
+fi
+# 松散 PNG 兜底（兼容不同安装器 / 老系统）
+if [ -f "$ICON_SRC" ]; then
+  sips -s format png -Z 120 "$ICON_SRC" --out "$APP_BUNDLE/AppIcon60x60@2x.png" >/dev/null 2>&1
+  sips -s format png -Z 180 "$ICON_SRC" --out "$APP_BUNDLE/AppIcon60x60@3x.png" >/dev/null 2>&1
+fi
+
+# 启动画面：优先 storyboard（用 ditto 保留 bundle 结构）
+if [ "$LAUNCH_OK" = "1" ] && [ -d "$LAUNCH_DIR/LaunchScreen.storyboardc" ]; then
+  ditto "$LAUNCH_DIR/LaunchScreen.storyboardc" "$APP_BUNDLE/LaunchScreen.storyboardc"
+  [ -d "$APP_BUNDLE/LaunchScreen.storyboardc" ] || fail "storyboardc 拷不进 bundle"
+  log "启动画面已打进 bundle"
+else
+  LAUNCH_OK=0
+  log "无启动画面 storyboard，改用 UILaunchScreen 字典方案（iOS 14+ 原生支持）"
+fi
+
+# 隐私清单（iOS 17+ 规范；侧载不强制，但装上更干净，也避免某些安装器告警）
+if [ -f "$SRC_DIR/PrivacyInfo.xcprivacy" ]; then
+  cp "$SRC_DIR/PrivacyInfo.xcprivacy" "$APP_BUNDLE/PrivacyInfo.xcprivacy"
+  log "隐私清单已打包"
+fi
+
+# Info.plist：写入真实版本号 / bundle id / 启动方式
+python3 - "$SRC_DIR/Info.plist" "$APP_BUNDLE/Info.plist" "$VERSION" "$BUNDLE_ID" "$APP_NAME" "$LAUNCH_OK" "$SDK_VER" "$LAUNCH_COLOR_OK" <<'PY'
+import plistlib, sys
+src, dst, version, bundle_id, exe, launch_ok, sdk_ver, color_ok = sys.argv[1:9]
+with open(src, 'rb') as f:
+    plist = plistlib.load(f)
+plist['CFBundleShortVersionString'] = version
+plist['CFBundleVersion'] = version.replace('.', '')
+plist['CFBundleIdentifier'] = bundle_id
+plist['CFBundleExecutable'] = exe
+# 写入真实 SDK 标识（原来写死 iphoneos17.0，在 Xcode 26 上是错的）
+if sdk_ver:
+    plist['DTSDKName'] = 'iphoneos' + sdk_ver
+# 启动屏：优先 storyboard（必须真的产出了 storyboardc 才敢声明），
+# 否则走 iOS 14+ 官方 UILaunchScreen 字典；底色资源在时带上 UIColorName。
+plist.pop('UILaunchStoryboardName', None)
+if launch_ok == '1':
+    plist['UILaunchStoryboardName'] = 'LaunchScreen'
+    plist.pop('UILaunchScreen', None)
+else:
+    plist['UILaunchScreen'] = {'UIColorName': 'LaunchBackground'} if color_ok == '1' else {}
+with open(dst, 'wb') as f:
+    plistlib.dump(plist, f)
+print('[build-ios] Info.plist 已生成：版本', version, '| bundle', bundle_id,
+      '| SDK', sdk_ver, '| 启动屏', 'storyboard' if launch_ok == '1'
+      else ('UILaunchScreen+底色' if color_ok == '1' else 'UILaunchScreen 空字典'))
+PY
 
 # --------------------------------------------------------------------------
 # 5. 校验 bundle
@@ -313,13 +351,18 @@ unzip -l "$IPA_OUT" | grep -q "Payload/Jiuri.app/Jiuri" \
 unzip -l "$IPA_OUT" | grep -q "Payload/Jiuri.app/Info.plist" \
   || fail "IPA 里没有 Info.plist"
 
-# 启动画面一致性断言：plist 声明了 UILaunchStoryboardName，
+# 启动画面一致性断言：plist 里若声明了 UILaunchStoryboardName，
 # bundle 里就必须真的有 LaunchScreen.storyboardc，否则装机后启动白屏。
+#
+# 注意必须精确匹配 "UILaunchStoryboardName"，
+# 不能用宽泛的 "LaunchScreen" —— 否则会误命中 iOS 14+ 的合法键 "UILaunchScreen"。
 if unzip -p "$IPA_OUT" "Payload/Jiuri.app/Info.plist" 2>/dev/null \
-     | grep -aq "LaunchScreen"; then
+     | grep -aq "UILaunchStoryboardName"; then
   unzip -l "$IPA_OUT" | grep -q "Payload/Jiuri.app/LaunchScreen.storyboardc" \
     || fail "plist 声明了启动画面 storyboard，但 IPA 里没有 LaunchScreen.storyboardc —— 装上会白屏"
   echo "    ✓ 启动画面 storyboardc 存在且与 plist 声明一致"
+else
+  echo "    ✓ 未声明 storyboard 启动画面（走 UILaunchScreen 字典方案，iOS 14+ 原生支持）"
 fi
 
 # 校验二进制确实是 arm64 设备程序
