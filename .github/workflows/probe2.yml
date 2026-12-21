@@ -1,9 +1,0 @@
-name: 探针2
-on:
-  push:
-    branches: [ master ]
-jobs:
-  mac:
-    runs-on: macos-latest
-    steps:
-      - run: echo "MAC_ONLY_OK"

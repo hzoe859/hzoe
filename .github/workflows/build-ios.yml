@@ -2,7 +2,6 @@ name: 构建九日App iOS 安装包
 
 on:
   push:
-    branches: [ master, main ]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -15,7 +14,8 @@ on:
 jobs:
   build:
     # macOS runner 自带 Xcode —— Windows 上编译 iOS 包的唯一可行路径
-    runs-on: macos-14
+    # 注意：macos-14 标签无法接单，必须用 macos-latest
+    runs-on: macos-latest
 
     steps:
       - name: 检出代码
