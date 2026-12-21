@@ -16,6 +16,11 @@ concurrency:
   group: build-ios-${{ github.ref }}
   cancel-in-progress: true
 
+# 回传 IPA 到 dist-ipa-* 分支需要写仓库权限
+# （默认 GITHUB_TOKEN 是只读的，之前就是卡在这一步失败）
+permissions:
+  contents: write
+
 jobs:
   build:
     # macOS runner 自带 Xcode —— Windows 上编译 iOS 包的唯一可行路径。

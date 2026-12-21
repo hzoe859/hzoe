@@ -103,11 +103,21 @@ file "$BUILD_DIR/$APP_NAME" | sed 's/^/    /'
 #    注意：ibtool --compile <dir> 会清空 <dir>！
 #    所以必须用独立子目录，绝不能让它输出到 $BUILD_DIR，
 #    否则会把上一步刚编译好的二进制和 .app bundle 一起删掉。
+#
+#    另外：源文件也必须放在 ibtool 输出目录之外。
+#    之前把 .storyboard 源和 --compile 目录设成同一个，
+#    结果 ibtool 清空目录时把源文件也一起干掉了，
+#    编译产物 storyboardc 没生成，但退出码是 0 → LAUNCH_OK 被误判成 1，
+#    plist 里写了 UILaunchStoryboardName=LaunchScreen，bundle 里却没有
+#    LaunchScreen.storyboardc → 装机后启动即白屏。
+#    现在：源在 launch-src/，输出在 launch/，两者物理隔离。
 # --------------------------------------------------------------------------
 LAUNCH_OK=0
+LAUNCH_SRC_DIR="$BUILD_DIR/launch-src"
 LAUNCH_DIR="$BUILD_DIR/launch"
-mkdir -p "$LAUNCH_DIR"
-cat > "$LAUNCH_DIR/LaunchScreen.storyboard" <<'SB'
+rm -rf "$LAUNCH_SRC_DIR" "$LAUNCH_DIR"
+mkdir -p "$LAUNCH_SRC_DIR" "$LAUNCH_DIR"
+cat > "$LAUNCH_SRC_DIR/LaunchScreen.storyboard" <<'SB'
 <?xml version="1.0" encoding="UTF-8"?>
 <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="22154" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
     <dependencies>
@@ -137,9 +147,15 @@ SB
 if xcrun ibtool --errors --warnings --notices \
      --minimum-deployment-target "$DEPLOY_TARGET" \
      --target-device iphone --target-device ipad \
-     --compile "$LAUNCH_DIR" "$LAUNCH_DIR/LaunchScreen.storyboard" 2> "$BUILD_DIR/ibtool.log"; then
-  LAUNCH_OK=1
-  log "启动画面编译成功"
+     --compile "$LAUNCH_DIR" "$LAUNCH_SRC_DIR/LaunchScreen.storyboard" 2> "$BUILD_DIR/ibtool.log"; then
+  # ibtool 退出码为 0 不代表产物真的存在，必须实测目录
+  if [ -d "$LAUNCH_DIR/LaunchScreen.storyboardc" ]; then
+    LAUNCH_OK=1
+    log "启动画面编译成功（storyboardc 已生成）"
+  else
+    log "ibtool 退出码为 0 但没产出 storyboardc，按失败处理"
+    tail -10 "$BUILD_DIR/ibtool.log" >&2
+  fi
 else
   log "启动画面编译失败（将退回 UILaunchScreen 空字典，不影响运行）"
   tail -10 "$BUILD_DIR/ibtool.log" >&2
@@ -154,9 +170,20 @@ mkdir -p "$APP_BUNDLE"
 
 cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/$APP_NAME"
 
-# 启动画面：优先 storyboard
+# 启动画面：优先 storyboard（用 ditto 保留 bundle 结构）
 if [ "$LAUNCH_OK" = "1" ] && [ -d "$LAUNCH_DIR/LaunchScreen.storyboardc" ]; then
-  cp -R "$LAUNCH_DIR/LaunchScreen.storyboardc" "$APP_BUNDLE/LaunchScreen.storyboardc"
+  ditto "$LAUNCH_DIR/LaunchScreen.storyboardc" "$APP_BUNDLE/LaunchScreen.storyboardc"
+  [ -d "$APP_BUNDLE/LaunchScreen.storyboardc" ] || fail "storyboardc 拷不进 bundle"
+  log "启动画面已打进 bundle"
+else
+  LAUNCH_OK=0
+  log "无启动画面 storyboard，将退回 UILaunchScreen 空字典（iOS 14+ 原生支持，不影响启动）"
+fi
+
+# 隐私清单（iOS 17+ 规范；侧载不强制，但装上更干净，也避免某些安装器告警）
+if [ -f "$SRC_DIR/PrivacyInfo.xcprivacy" ]; then
+  cp "$SRC_DIR/PrivacyInfo.xcprivacy" "$APP_BUNDLE/PrivacyInfo.xcprivacy"
+  log "隐私清单已打包"
 fi
 
 # Info.plist：写入真实版本号 / bundle id / 启动方式
@@ -281,6 +308,15 @@ unzip -l "$IPA_OUT" | grep -q "Payload/Jiuri.app/Jiuri" \
   || fail "IPA 里没有主可执行文件 Payload/Jiuri.app/Jiuri —— 包是废的"
 unzip -l "$IPA_OUT" | grep -q "Payload/Jiuri.app/Info.plist" \
   || fail "IPA 里没有 Info.plist"
+
+# 启动画面一致性断言：plist 声明了 UILaunchStoryboardName，
+# bundle 里就必须真的有 LaunchScreen.storyboardc，否则装机后启动白屏。
+if unzip -p "$IPA_OUT" "Payload/Jiuri.app/Info.plist" 2>/dev/null \
+     | grep -aq "LaunchScreen"; then
+  unzip -l "$IPA_OUT" | grep -q "Payload/Jiuri.app/LaunchScreen.storyboardc" \
+    || fail "plist 声明了启动画面 storyboard，但 IPA 里没有 LaunchScreen.storyboardc —— 装上会白屏"
+  echo "    ✓ 启动画面 storyboardc 存在且与 plist 声明一致"
+fi
 
 # 校验二进制确实是 arm64 设备程序
 unzip -p "$IPA_OUT" "Payload/Jiuri.app/Jiuri" > "$BUILD_DIR/_bin_check" 2>/dev/null || true
