@@ -12,6 +12,13 @@ on:
         default: ''
 
 jobs:
+  # 与 macOS job 并行同批调度 —— 实测并行时 macOS 能立刻拿到 runner
+  warmup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 占位
+        run: echo "warmup $(date -u)"
+
   build:
     # macOS runner 自带 Xcode —— Windows 上编译 iOS 包的唯一可行路径
     # 注意：macos-14 标签无法接单，必须用 macos-latest
