@@ -1,0 +1,128 @@
+name: 构建九日App iOS 安装包
+
+on:
+  push:
+    branches: [ master, main ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（如 1.1.0）'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    # macOS runner 自带 Xcode —— Windows 上编译 iOS 包的唯一可行路径
+    runs-on: macos-14
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 确定版本号
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+            echo "version=${{ inputs.version }}" >> $GITHUB_OUTPUT
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+          else
+            echo "version=1.1.0" >> $GITHUB_OUTPUT
+          fi
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 缓存 npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      - name: 安装 Cordova CLI
+        run: npm install -g cordova@13
+
+      - name: 安装 iOS 平台
+        working-directory: couple-app
+        run: |
+          set -e
+          npm install
+          cordova platform add ios@7.1.1
+          cordova prepare ios
+          echo "--- 平台信息 ---"
+          cordova platform ls
+
+      - name: 同步版本号
+        working-directory: couple-app
+        run: |
+          python3 - <<'PY'
+          import re, pathlib
+          p = pathlib.Path('config.xml')
+          s = p.read_text(encoding='utf-8')
+          s = re.sub(r'(<widget[^>]*?version=")[^"]*(")', r'\g<1>' + "${{ steps.ver.outputs.version }}" + r'\g<2>', s, count=1)
+          p.write_text(s, encoding='utf-8')
+          print('config.xml version ->', "${{ steps.ver.outputs.version }}")
+          PY
+
+      - name: 编译 iOS（设备架构，不签名）
+        working-directory: couple-app
+        run: |
+          set -e
+          # 不做代码签名：产出未签名 .app，稍后用证书签名
+          cordova build ios --release --device -- --packageType=ipa \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: 打包为 IPA
+        working-directory: couple-app
+        run: |
+          set -e
+          VER="${{ steps.ver.outputs.version }}"
+          OUT="$GITHUB_WORKSPACE/artifacts"
+          mkdir -p "$OUT"
+
+          APP=$(find platforms/ios/build -maxdepth 4 -name '*.app' -type d | head -1)
+          echo "找到 .app: $APP"
+          if [ -z "$APP" ]; then
+            echo "构建产物缺失，目录结构：" >&2
+            find platforms/ios/build -maxdepth 4 | head -40 >&2
+            exit 1
+          fi
+
+          STAGE="$RUNNER_TEMP/stage"
+          rm -rf "$STAGE" && mkdir -p "$STAGE/Payload"
+          cp -R "$APP" "$STAGE/Payload/CoupleApp.app"
+
+          # 移除原签名信息，便于后续重新签名
+          rm -rf "$STAGE/Payload/CoupleApp.app/_CodeSignature" 2>/dev/null || true
+          rm -rf "$STAGE/Payload/CoupleApp.app/embedded.mobileprovision" 2>/dev/null || true
+
+          cd "$STAGE"
+          zip -qry "$OUT/九日App-v${VER}-unsigned.ipa" Payload
+          cd "$GITHUB_WORKSPACE"
+
+          echo "=== IPA 结构校验 ==="
+          unzip -l "$OUT/九日App-v${VER}-unsigned.ipa" | head -20
+          echo "=== Info.plist 关键字段 ==="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$STAGE/Payload/CoupleApp.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$STAGE/Payload/CoupleApp.app/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Print :CFBundleName" "$STAGE/Payload/CoupleApp.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$STAGE/Payload/CoupleApp.app/Info.plist"
+          echo "=== 架构 ==="
+          file "$STAGE/Payload/CoupleApp.app/CoupleApp"
+          ls -la "$OUT/"
+
+      - name: 上传 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: jiuri-ios-ipa
+          path: artifacts/*.ipa
+          if-no-files-found: error
+          retention-days: 90

@@ -1,0 +1,23 @@
+{
+  "name": "cn.coupleapp",
+  "displayName": "九日",
+  "version": "1.1.0",
+  "description": "九日App iOS 壳工程（加载线上 /app）",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "ecosystem:cordova"
+  ],
+  "author": "Apache Cordova Team",
+  "license": "Apache-2.0",
+  "cordova": {
+    "platforms": [
+      "ios"
+    ]
+  },
+  "devDependencies": {
+    "cordova-ios": "^7.1.1"
+  }
+}

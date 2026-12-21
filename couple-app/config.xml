@@ -1,0 +1,75 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!--
+  九日App（CoupleApp）Android 工程配置
+
+  架构说明：App 壳加载的是线上 https://couple.woshidongxiansheng.com/app
+  → 前后端永远同步，改功能不需要重新打包
+  → /app 入口会在页面里注入 window.__NATIVE_APP__ 标记，前端据此启用
+     「设备令牌免密登录」「闲置不自动登出」等原生 App 专属行为
+-->
+<widget id="cn.coupleapp" version="1.1.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+    <name>九日</name>
+    <description>有话对你说 · 情侣专属 App</description>
+    <author email="app@woshidongxiansheng.com" href="https://couple.woshidongxiansheng.com">九日</author>
+
+    <!-- 线上入口（原生 App 专用，会注入 __NATIVE_APP__ 标记） -->
+    <content src="https://couple.woshidongxiansheng.com/app" />
+
+    <!-- 允许加载线上页面及其所有子资源 -->
+    <access origin="*" />
+    <allow-navigation href="https://couple.woshidongxiansheng.com/*" />
+    <allow-intent href="http://*/*" />
+    <allow-intent href="https://*/*" />
+
+    <!-- 竖屏、状态栏跟随主题色 -->
+    <preference name="Orientation" value="portrait" />
+    <preference name="Fullscreen" value="false" />
+    <preference name="StatusBarStyle" value="default" />
+    <preference name="StatusBarBackgroundColor" value="#ff6b9d" />
+    <preference name="BackgroundColor" value="0xfffff5f8" />
+    <preference name="DisallowOverscroll" value="true" />
+    <preference name="AndroidXEnabled" value="true" />
+    <preference name="AndroidInsecureFileModeEnabled" value="false" />
+    <preference name="SplashScreenDelay" value="3000" />
+    <preference name="AutoHideSplashScreen" value="true" />
+    <preference name="SplashMaintainAspectRatio" value="true" />
+    <!-- cordova-android 15 起改用 Android 12+ SplashScreen API -->
+    <preference name="AndroidWindowSplashScreenBackground" value="#fff5f8" />
+    <preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/android/splash-icon.png" />
+
+    <platform name="android">
+        <preference name="android-minSdkVersion" value="24" />
+        <preference name="android-targetSdkVersion" value="36" />
+        <preference name="android-compileSdkVersion" value="36" />
+
+        <icon density="ldpi" src="res/android/icon-36.png" />
+        <icon density="mdpi" src="res/android/icon-48.png" />
+        <icon density="hdpi" src="res/android/icon-72.png" />
+        <icon density="xhdpi" src="res/android/icon-96.png" />
+        <icon density="xxhdpi" src="res/android/icon-144.png" />
+        <icon density="xxxhdpi" src="res/android/icon-192.png" />
+    </platform>
+
+    <!-- ============ iOS（需在 Mac + Xcode 上构建，见 构建IPA-Mac.sh） ============ -->
+    <platform name="ios">
+        <preference name="deployment-target" value="14.0" />
+        <preference name="CordovaWebViewEngine" value="WKWebView" />
+        <preference name="WKWebViewOnly" value="true" />
+        <preference name="SplashScreen" value="CDVPageSplashScreen" />
+        <preference name="FadeEnabled" value="false" />
+        <preference name="DisablesScroll" value="true" />
+        <preference name="DisablesZoom" value="true" />
+        <preference name="DisablesLocation" value="false" />
+        <preference name="AllowMixedContent" value="false" />
+        <preference name="WKWebViewOnly" value="true" />
+        <preference name="scheme" value="九日" />
+        <feature name="URLScheme">
+            <param name="ios-package" value="CDVURLScheme" />
+        </feature>
+
+        <icon height="1024" width="1024" src="res/ios/icon/icon-1024.png" />
+        <splash height="2732" width="2732" src="res/ios/splash/Default~universal.png" />
+        <splash height="2688" width="1242" src="res/ios/splash/Default~iphone.png" />
+        <splash height="2732" width="2048" src="res/ios/splash/Default~ipad.png" />
+    </platform>
+</widget>
