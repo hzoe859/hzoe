@@ -1,0 +1,14 @@
+# 强制以 LF 换行保存文本文件
+# 否则 Windows 上 checkout 会把 LF 转成 CRLF，导致 shell 脚本在 macOS runner 上无法执行
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.swift text eol=lf
+*.plist text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.xml text eol=lf
+*.png binary
