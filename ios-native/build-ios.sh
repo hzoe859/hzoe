@@ -42,7 +42,8 @@ xcodebuild -version 2>&1 | sed 's/^/    /' || true
 
 SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)"
 [ -n "$SDK_PATH" ] && [ -d "$SDK_PATH" ] || fail "找不到 iOS SDK（xcrun --sdk iphoneos）"
-log "iOS SDK：$SDK_PATH"
+SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"
+log "iOS SDK：$SDK_PATH (version ${SDK_VER:-未知})"
 
 # --------------------------------------------------------------------------
 # 1. 编译 Swift 源码 → iOS 设备二进制（arm64）
@@ -187,15 +188,18 @@ if [ -f "$SRC_DIR/PrivacyInfo.xcprivacy" ]; then
 fi
 
 # Info.plist：写入真实版本号 / bundle id / 启动方式
-python3 - "$SRC_DIR/Info.plist" "$APP_BUNDLE/Info.plist" "$VERSION" "$BUNDLE_ID" "$APP_NAME" "$LAUNCH_OK" <<'PY'
+python3 - "$SRC_DIR/Info.plist" "$APP_BUNDLE/Info.plist" "$VERSION" "$BUNDLE_ID" "$APP_NAME" "$LAUNCH_OK" "$SDK_VER" <<'PY'
 import plistlib, sys
-src, dst, version, bundle_id, exe, launch_ok = sys.argv[1:7]
+src, dst, version, bundle_id, exe, launch_ok, sdk_ver = sys.argv[1:8]
 with open(src, 'rb') as f:
     plist = plistlib.load(f)
 plist['CFBundleShortVersionString'] = version
 plist['CFBundleVersion'] = version.replace('.', '')
 plist['CFBundleIdentifier'] = bundle_id
 plist['CFBundleExecutable'] = exe
+# 写入真实 SDK 标识（原来写死 iphoneos17.0，在 Xcode 26 上是错的）
+if sdk_ver:
+    plist['DTSDKName'] = 'iphoneos' + sdk_ver
 if launch_ok == '1':
     plist['UILaunchStoryboardName'] = 'LaunchScreen'
 else:
@@ -203,7 +207,7 @@ else:
     plist['UILaunchScreen'] = {}
 with open(dst, 'wb') as f:
     plistlib.dump(plist, f)
-print('[build-ios] Info.plist 已生成：版本', version, '| bundle', bundle_id)
+print('[build-ios] Info.plist 已生成：版本', version, '| bundle', bundle_id, '| SDK', sdk_ver)
 PY
 
 # --------------------------------------------------------------------------
