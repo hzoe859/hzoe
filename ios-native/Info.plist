@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>九日</string>
+	<key>CFBundleExecutable</key>
+	<string>Jiuri</string>
+	<key>CFBundleIdentifier</key>
+	<string>cn.coupleapp</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>九日</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>MinimumOSVersion</key>
+	<string>15.0</string>
+	<key>DTPlatformName</key>
+	<string>iphoneos</string>
+	<key>DTSDKName</key>
+	<string>iphoneos17.0</string>
+	<key>DTXcode</key>
+	<string>1500</string>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+	</array>
+
+	<!-- 图标（由 build.sh 从 icon-1024.png 生成） -->
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon60x60</string>
+			</array>
+			<key>UIPrerenderedIcon</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>CFBundleIconFiles</key>
+	<array>
+		<string>AppIcon60x60</string>
+	</array>
+
+	<!--
+		允许 WebView 加载线上站点资源。
+		不要设置 WKAppBoundDomains —— 一旦设置，WKWebView 会启用
+		App-Bound Domains 限制，localStorage 被隔离，
+		「设备令牌免密登录」就失效了。
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+
+	<!-- 竖屏 -->
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+
+	<!-- 网页端「发日记 / 选照片 / 选音乐」会用到这些能力 -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>九日需要访问相册，以便你在日记里选择照片。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>九日需要保存照片到相册。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>九日需要使用相机，以便你拍照记录日记。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>九日需要使用麦克风，以便你录制语音日记。</string>
+
+	<!-- 状态栏 -->
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleDefault</string>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<true/>
+
+	<!--
+		启动画面：用 iOS 14+ 的 UILaunchScreen 字典形式，
+		空字典 = 纯系统背景色，无需资源目录、无需编译 storyboard（少一条失败链）。
+	-->
+	<key>UILaunchScreen</key>
+	<dict/>
+
+	<!--
+		场景生命周期（iOS 26 起强制要求）。
+		delegateClass 由 AppDelegate 的 configurationForConnecting 编程式指定，
+		这里不写 UISceneDelegateClassName 字符串，
+		避免 Swift 类名在 ObjC runtime 里按 "模块名.类名" 查找失败。
+	-->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+</dict>
+</plist>

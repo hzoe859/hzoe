@@ -12,17 +12,11 @@ on:
         default: ''
 
 jobs:
-  # 与 macOS job 并行同批调度 —— 实测并行时 macOS 能立刻拿到 runner
-  warmup:
-    runs-on: ubuntu-latest
-    steps:
-      - name: 占位
-        run: echo "warmup $(date -u)"
-
   build:
     # macOS runner 自带 Xcode —— Windows 上编译 iOS 包的唯一可行路径
-    # 注意：macos-14 标签无法接单，必须用 macos-latest
+    # 注意：macos-14 标签实测无法接单，必须用 macos-latest
     runs-on: macos-latest
+    timeout-minutes: 25
 
     steps:
       - name: 检出代码
@@ -39,144 +33,51 @@ jobs:
             echo "version=1.1.0" >> $GITHUB_OUTPUT
           fi
 
-      - name: 安装 Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: 缓存 npm
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-
-      - name: 安装 Cordova CLI
-        run: npm install -g cordova@13
-
-      - name: 安装 iOS 平台
-        working-directory: couple-app
+      - name: 编译 iOS 原生壳
+        working-directory: ios-native
         run: |
-          set -e
-          npm install
-          cordova platform add ios@7.1.1
-          cordova prepare ios
-          echo "--- 平台信息 ---"
-          cordova platform ls
+          chmod +x build-ios.sh
+          ./build-ios.sh "${{ steps.ver.outputs.version }}"
 
-      - name: 同步版本号
-        working-directory: couple-app
+      - name: 打包为 IPA（校验）
         run: |
-          python3 - <<'PY'
-          import re, pathlib
-          p = pathlib.Path('config.xml')
-          s = p.read_text(encoding='utf-8')
-          s = re.sub(r'(<widget[^>]*?version=")[^"]*(")', r'\g<1>' + "${{ steps.ver.outputs.version }}" + r'\g<2>', s, count=1)
-          p.write_text(s, encoding='utf-8')
-          print('config.xml version ->', "${{ steps.ver.outputs.version }}")
-          PY
-
-      - name: 编译 iOS（设备架构，不签名）
-        working-directory: couple-app
-        run: |
-          set -e
-          cd platforms/ios
-
-          # 直接改 Xcode 工程里的签名设置：整体关闭签名
-          # （cordova 的 archive 流程强制要求 development team，会失败）
-          python3 - <<'PY'
-          import pathlib, re
-          proj = pathlib.Path('九日.xcodeproj/project.pbxproj')
-          s = proj.read_text(encoding='utf-8')
-          settings = {
-              'CODE_SIGN_IDENTITY': '""',
-              'CODE_SIGNING_REQUIRED': 'NO',
-              'CODE_SIGNING_ALLOWED': 'NO',
-              'DEVELOPMENT_TEAM': '""',
-              'PROVISIONING_PROFILE_SPECIFIER': '""',
-              'CODE_SIGN_ENTITLEMENTS': '""',
-          }
-          for k, v in settings.items():
-              # 同时覆盖 Debug/Release 两种配置
-              s = re.sub(rf'(\b{k}\s*=\s*)[^;]+;', rf'\g<1>{v};', s)
-          proj.write_text(s, encoding='utf-8')
-          print('已关闭工程签名设置')
-          PY
-
-          # 用 build 而不是 archive —— archive 强制要求签名，build 不会
-          xcodebuild \
-            -workspace 九日.xcworkspace \
-            -scheme 九日 \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            DEVELOPMENT_TEAM="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            CODE_SIGN_ENTITLEMENTS="" \
-            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
-            ONLY_ACTIVE_ARCH=NO \
-            ARCHS=arm64 \
-            SKIP_INSTALL=NO \
-            build | tee build.log
-
-          echo "=== 产物 ==="
-          find build -maxdepth 5 -name '*.app' -type d
-
-      - name: 打包为 IPA
-        working-directory: couple-app
-        run: |
-          set -e
           VER="${{ steps.ver.outputs.version }}"
-          OUT="$GITHUB_WORKSPACE/artifacts"
-          mkdir -p "$OUT"
-
-          # 优先取 Release-iphoneos 下的产物
-          APP=$(find platforms/ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d 2>/dev/null | head -1)
-          if [ -z "$APP" ]; then
-            APP=$(find platforms/ios/build -maxdepth 6 -name '*.app' -type d 2>/dev/null | grep -v "CordovaLib" | head -1)
-          fi
-          echo "找到 .app: $APP"
-          if [ -z "$APP" ]; then
-            echo "构建产物缺失，目录结构：" >&2
-            find platforms/ios/build -maxdepth 6 | head -60 >&2
+          IPA="artifacts/九日App-v${VER}-unsigned.ipa"
+          if [ ! -f "$IPA" ]; then
+            echo "IPA 缺失" >&2
             exit 1
           fi
+          echo "=== IPA 信息 ==="
+          ls -la "$IPA"
+          echo "=== 结构校验 ==="
+          unzip -l "$IPA" | head -20
+          # Payload/<App>.app/ 必须是标准 IPA 布局
+          unzip -l "$IPA" | grep -q "Payload/Jiuri.app/Jiuri" || {
+            echo "IPA 缺少主可执行文件" >&2
+            exit 1
+          }
+          unzip -l "$IPA" | grep -q "Payload/Jiuri.app/Info.plist" || {
+            echo "IPA 缺少 Info.plist" >&2
+            exit 1
+          }
+          echo "IPA 结构校验通过"
 
-          APP_NAME="$(basename "$APP")"
-          STAGE="$RUNNER_TEMP/stage"
-          rm -rf "$STAGE" && mkdir -p "$STAGE/Payload"
-          cp -R "$APP" "$STAGE/Payload/$APP_NAME"
-
-          # 移除原签名信息，便于后续重新签名
-          rm -rf "$STAGE/Payload/$APP_NAME/_CodeSignature" 2>/dev/null || true
-          rm -rf "$STAGE/Payload/$APP_NAME/embedded.mobileprovision" 2>/dev/null || true
-
-          cd "$STAGE"
-          zip -qry "$OUT/九日App-v${VER}-unsigned.ipa" Payload
-          cd "$GITHUB_WORKSPACE"
-
-          echo "=== IPA 结构校验 ==="
-          unzip -l "$OUT/九日App-v${VER}-unsigned.ipa" | head -25
-          echo "=== Info.plist 关键字段 ==="
-          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$STAGE/Payload/$APP_NAME/Info.plist"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$STAGE/Payload/$APP_NAME/Info.plist" 2>/dev/null || \
-          /usr/libexec/PlistBuddy -c "Print :CFBundleName" "$STAGE/Payload/$APP_NAME/Info.plist"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$STAGE/Payload/$APP_NAME/Info.plist"
-          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$STAGE/Payload/$APP_NAME/Info.plist"
-          echo "=== 可执行文件架构 ==="
-          BIN=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$STAGE/Payload/$APP_NAME/Info.plist")
-          file "$STAGE/Payload/$APP_NAME/$BIN"
-          echo "=== 入口地址校验 ==="
-          /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity" "$STAGE/Payload/$APP_NAME/Info.plist" 2>/dev/null || echo "(未设置 ATS，走 https 无需额外配置)"
-          ls -la "$OUT/"
-
-      - name: 上传 IPA
+      - name: 上传 IPA（Artifact）
         uses: actions/upload-artifact@v4
         with:
           name: jiuri-ios-ipa
           path: artifacts/*.ipa
           if-no-files-found: error
           retention-days: 90
+
+      - name: 回传 IPA 到仓库分支（便于本地取回）
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          mkdir -p dist
+          cp "artifacts/九日App-v${VER}-unsigned.ipa" "dist/九日App-v${VER}-unsigned.ipa"
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "dist/九日App-v${VER}-unsigned.ipa"
+          git commit -m "chore: 回传 iOS 未签名 IPA v${VER}"
+          git push origin HEAD:dist-ipa
+          echo "已回传到分支 dist-ipa"

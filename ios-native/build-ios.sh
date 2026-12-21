@@ -1,0 +1,262 @@
+#!/bin/bash
+# ==============================================================================
+# 九日App iOS 原生壳构建脚本（在 GitHub Actions 的 macOS runner 上执行）
+#
+# 思路：不用 Cordova，也不用 Xcode 工程文件。
+#       直接用 swiftc 交叉编译出 iOS 设备二进制，
+#       再手工组装成 .app bundle，最后打包成未签名 IPA。
+#
+# 为什么不用 Cordova：
+#   1. 前端零 Cordova 插件依赖（只用 WKWebView + localStorage）
+#   2. cordova-ios 7.1.1 不支持 UIScene 生命周期，iOS 26 起会被系统拒绝
+#   3. 少了 npm / CocoaPods / cordova CLI 三条网络与版本坑
+#   4. 少了 Xcode 工程里那堆 "requires a development team" 签名设置
+#
+# 产物：未签名 IPA（Payload/Jiuri.app）
+#       用户在 Windows 上用 Sideloadly / AltStore 用自己的 Apple ID 现场签名安装
+# ==============================================================================
+set -uo pipefail
+
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SRC_DIR/.." && pwd)"
+BUILD_DIR="$SRC_DIR/build"
+APP_NAME="Jiuri"
+BUNDLE_ID="cn.coupleapp"
+VERSION="${1:-1.1.0}"
+DEPLOY_TARGET="15.0"
+IPA_OUT="$REPO_DIR/artifacts/九日App-v${VERSION}-unsigned.ipa"
+ICON_SRC="$REPO_DIR/couple-app/res/ios/icon/icon-1024.png"
+
+log()  { echo "[build-ios] $*"; }
+fail() { echo "[build-ios][ERROR] $*" >&2; exit 1; }
+
+rm -rf "$BUILD_DIR"
+mkdir -p "$BUILD_DIR"
+cd "$SRC_DIR"
+
+# --------------------------------------------------------------------------
+# 0. 环境自检
+# --------------------------------------------------------------------------
+log "Xcode 版本："
+xcodebuild -version 2>&1 | sed 's/^/    /' || true
+
+SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || true)"
+[ -n "$SDK_PATH" ] && [ -d "$SDK_PATH" ] || fail "找不到 iOS SDK（xcrun --sdk iphoneos）"
+log "iOS SDK：$SDK_PATH"
+
+# --------------------------------------------------------------------------
+# 1. 编译 Swift 源码 → iOS 设备二进制（arm64）
+#
+#    主方案：-parse-as-library + @main 入口（与 Xcode 模板一致）
+#    备选：若 @main 在某些 SDK 上编译不过，退回 UIApplicationMain 方式
+# --------------------------------------------------------------------------
+compile_main() {
+  xcrun --sdk iphoneos swiftc \
+    -target "arm64-apple-ios${DEPLOY_TARGET}" \
+    -sdk "$SDK_PATH" \
+    -swift-version 5 \
+    -parse-as-library \
+    -emit-executable \
+    -O \
+    -framework UIKit \
+    -framework WebKit \
+    -o "$BUILD_DIR/$APP_NAME" \
+    AppDelegate.swift SceneDelegate.swift
+}
+
+compile_fallback() {
+  log "主编译方案失败，改用 UIApplicationMain 入口重试"
+  local TMP="$BUILD_DIR/fallback-src"
+  mkdir -p "$TMP"
+  # 去掉 @main 标记，改由 main.swift 显式调用 UIApplicationMain
+  sed 's/^@main$//' AppDelegate.swift > "$TMP/AppDelegate.swift"
+  cp SceneDelegate.swift "$TMP/SceneDelegate.swift"
+  cat > "$TMP/main.swift" <<'SWIFT'
+import UIKit
+UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))
+SWIFT
+  xcrun --sdk iphoneos swiftc \
+    -target "arm64-apple-ios${DEPLOY_TARGET}" \
+    -sdk "$SDK_PATH" \
+    -swift-version 5 \
+    -emit-executable \
+    -O \
+    -framework UIKit \
+    -framework WebKit \
+    -o "$BUILD_DIR/$APP_NAME" \
+    "$TMP/AppDelegate.swift" "$TMP/SceneDelegate.swift" "$TMP/main.swift"
+}
+
+if ! compile_main 2> "$BUILD_DIR/compile.log"; then
+  tail -40 "$BUILD_DIR/compile.log" >&2
+  if ! compile_fallback 2>> "$BUILD_DIR/compile.log"; then
+    tail -40 "$BUILD_DIR/compile.log" >&2
+    fail "Swift 编译失败"
+  fi
+fi
+log "编译完成：$BUILD_DIR/$APP_NAME"
+file "$BUILD_DIR/$APP_NAME" | sed 's/^/    /'
+
+# --------------------------------------------------------------------------
+# 2. 启动画面 storyboard（ibtool 编译；失败则退回 UILaunchScreen 空字典）
+# --------------------------------------------------------------------------
+LAUNCH_OK=0
+cat > "$BUILD_DIR/LaunchScreen.storyboard" <<'SB'
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="22154" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="22131"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="System colors in document resources" minToolsVersion="11.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="EHf-IW-A2E">
+            <objects>
+                <viewController id="01J-lp-oVM" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <color key="backgroundColor" red="1" green="0.96" blue="0.97" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <viewLayoutGuide key="safeArea" id="6Tk-OE-BBY"/>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+            </objects>
+            <point key="canvasLocation" x="53" y="375"/>
+        </scene>
+    </scenes>
+</document>
+SB
+if xcrun ibtool --errors --warnings --notices \
+     --minimum-deployment-target "$DEPLOY_TARGET" \
+     --target-device iphone --target-device ipad \
+     --compile "$BUILD_DIR" "$BUILD_DIR/LaunchScreen.storyboard" 2> "$BUILD_DIR/ibtool.log"; then
+  LAUNCH_OK=1
+  log "启动画面编译成功"
+else
+  log "启动画面编译失败（将退回 UILaunchScreen 空字典，不影响运行）"
+  tail -10 "$BUILD_DIR/ibtool.log" >&2
+fi
+
+# --------------------------------------------------------------------------
+# 3. 组装 .app bundle
+# --------------------------------------------------------------------------
+APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE"
+
+cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/$APP_NAME"
+
+# 启动画面：优先 storyboard
+if [ "$LAUNCH_OK" = "1" ] && [ -d "$BUILD_DIR/LaunchScreen.storyboardc" ]; then
+  cp -R "$BUILD_DIR/LaunchScreen.storyboardc" "$APP_BUNDLE/LaunchScreen.storyboardc"
+fi
+
+# Info.plist：写入真实版本号 / bundle id / 启动方式
+python3 - "$SRC_DIR/Info.plist" "$APP_BUNDLE/Info.plist" "$VERSION" "$BUNDLE_ID" "$APP_NAME" "$LAUNCH_OK" <<'PY'
+import plistlib, sys
+src, dst, version, bundle_id, exe, launch_ok = sys.argv[1:7]
+with open(src, 'rb') as f:
+    plist = plistlib.load(f)
+plist['CFBundleShortVersionString'] = version
+plist['CFBundleVersion'] = version.replace('.', '')
+plist['CFBundleIdentifier'] = bundle_id
+plist['CFBundleExecutable'] = exe
+if launch_ok == '1':
+    plist['UILaunchStoryboardName'] = 'LaunchScreen'
+else:
+    plist.pop('UILaunchStoryboardName', None)
+    plist['UILaunchScreen'] = {}
+with open(dst, 'wb') as f:
+    plistlib.dump(plist, f)
+print('[build-ios] Info.plist 已生成：版本', version, '| bundle', bundle_id)
+PY
+
+# --------------------------------------------------------------------------
+# 4. 图标
+#    优先用 actool 编译标准图标（Assets.car + CFBundleIconName）
+#    失败则退回松散 PNG（CFBundleIconFiles）
+# --------------------------------------------------------------------------
+ICON_OK=0
+if [ -f "$ICON_SRC" ]; then
+  XCA="$BUILD_DIR/AppIcon.xcassets"
+  mkdir -p "$XCA/AppIcon.appiconset"
+  cp "$ICON_SRC" "$XCA/AppIcon.appiconset/icon-1024.png"
+  cat > "$XCA/AppIcon.appiconset/Contents.json" <<'JSON'
+{
+  "images" : [
+    {
+      "filename" : "icon-1024.png",
+      "idiom" : "universal",
+      "platform" : "ios",
+      "size" : "1024x1024"
+    }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+JSON
+  cat > "$XCA/Contents.json" <<'JSON'
+{ "info" : { "author" : "xcode", "version" : 1 } }
+JSON
+
+  mkdir -p "$BUILD_DIR/actool-out"
+  if xcrun actool --compile "$BUILD_DIR/actool-out" \
+       --platform iphoneos \
+       --minimum-deployment-target "$DEPLOY_TARGET" \
+       --target-device iphone \
+       --app-icon AppIcon \
+       --output-format human-readable-text \
+       "$XCA" 2> "$BUILD_DIR/actool.log"; then
+    if [ -f "$BUILD_DIR/actool-out/Assets.car" ]; then
+      cp "$BUILD_DIR/actool-out/Assets.car" "$APP_BUNDLE/Assets.car"
+      ICON_OK=1
+      log "标准图标编译成功（Assets.car）"
+    fi
+  fi
+  if [ "$ICON_OK" != "1" ]; then
+    log "actool 失败（详见 actool.log），退回松散 PNG 图标"
+    tail -10 "$BUILD_DIR/actool.log" >&2
+  fi
+
+  # 松散 PNG 兜底（两套都放，兼容不同安装器）
+  sips -s format png -Z 120 "$ICON_SRC" --out "$APP_BUNDLE/AppIcon60x60@2x.png" >/dev/null 2>&1
+  sips -s format png -Z 180 "$ICON_SRC" --out "$APP_BUNDLE/AppIcon60x60@3x.png" >/dev/null 2>&1
+else
+  log "警告：找不到图标源文件 $ICON_SRC"
+fi
+
+# --------------------------------------------------------------------------
+# 5. 校验 bundle
+# --------------------------------------------------------------------------
+log "=== bundle 校验 ==="
+for KEY in CFBundleIdentifier CFBundleExecutable CFBundleDisplayName CFBundleShortVersionString MinimumOSVersion; do
+  VAL=$(/usr/libexec/PlistBuddy -c "Print :$KEY" "$APP_BUNDLE/Info.plist" 2>/dev/null || echo "(缺失)")
+  echo "    $KEY = $VAL"
+done
+echo "    bundle 内容："
+ls -1 "$APP_BUNDLE" | sed 's/^/        /'
+echo "    链接的框架："
+otool -L "$APP_BUNDLE/$APP_NAME" 2>/dev/null | sed -n '2,10p' | sed 's/^/        /'
+
+# --------------------------------------------------------------------------
+# 6. 打包成 IPA
+# --------------------------------------------------------------------------
+mkdir -p "$(dirname "$IPA_OUT")"
+STAGE="$BUILD_DIR/stage"
+rm -rf "$STAGE"
+mkdir -p "$STAGE/Payload"
+cp -R "$APP_BUNDLE" "$STAGE/Payload/$APP_NAME"
+# 移除可能存在的旧签名，便于后续重新签名
+rm -rf "$STAGE/Payload/$APP_NAME/_CodeSignature" 2>/dev/null || true
+rm -f  "$STAGE/Payload/$APP_NAME/embedded.mobileprovision" 2>/dev/null || true
+
+cd "$STAGE"
+rm -f "$IPA_OUT"
+zip -qry "$IPA_OUT" Payload
+cd "$REPO_DIR"
+
+log "=== IPA 生成完成 ==="
+ls -la "$IPA_OUT"
+echo "    结构："
+unzip -l "$IPA_OUT" | head -20 | sed 's/^/        /'
