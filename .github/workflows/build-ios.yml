@@ -2,12 +2,15 @@ name: 构建九日App iOS 安装包
 
 on:
   push:
+    # master 分支推送也触发：本地推不了 SSH 私钥时，靠工作流自触发完成出包
+    branches:
+      - 'master'
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号（如 1.1.0）'
+        description: '版本号（如 1.2.0）'
         required: false
         default: ''
 
@@ -52,7 +55,10 @@ jobs:
           elif [ "${{ github.ref_type }}" = "tag" ]; then
             echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
           else
-            echo "version=1.1.0" >> $GITHUB_OUTPUT
+            # 分支推送：直接读 ios-native/Info.plist 里的版本号，
+            # 避免「改了一处忘了另一处」导致包版本对不上
+            VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" ios-native/Info.plist)
+            echo "version=$VER" >> $GITHUB_OUTPUT
           fi
 
       - name: 编译 iOS 原生壳
