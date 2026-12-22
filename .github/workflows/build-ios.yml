@@ -108,8 +108,14 @@ jobs:
           git add "dist/九日App-v${VER}-unsigned.ipa"
           git commit -m "chore: 回传 iOS 未签名 IPA v${VER} (${{ matrix.os }})"
           # 每个标签推到独立分支，避免矩阵任务之间互相覆盖
-          # 注意：目标必须是完整 refname（refs/heads/xxx），
+          # 注意 1：目标必须是完整 refname（refs/heads/xxx），
           # 直接写 "HEAD:dist-ipa-xxx" 会被 git 拒绝：
           #   error: The destination you provided is not a full refname
-          git push origin HEAD:refs/heads/dist-ipa-${{ matrix.os }}
+          #
+          # 注意 2：必须加 --force。
+          # actions/checkout@v4 默认浅克隆（fetch-depth=1），
+          # 而 dist-ipa-* 分支已有历史提交，浅克隆算不出 merge-base，
+          # 普通 push 会报 "failed to push some refs"（非快进）。
+          # 这个分支纯粹是产物归档，覆盖旧包没有风险。
+          git push --force origin HEAD:refs/heads/dist-ipa-${{ matrix.os }}
           echo "已回传到分支 dist-ipa-${{ matrix.os }}"
